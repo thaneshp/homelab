@@ -40,4 +40,6 @@ all:
           - .docker.io
           - .docker.com
           - .fluxcd.io
-          - .quay.io
+          - .quay.io # Calico images
+          - australia-southeast1-docker.pkg.dev # CoreDNS images
+          - prod-registry-k8s-io-ap-southeast-1.s3.dualstack.ap-southeast-1.amazonaws.com # CoreDNS images
