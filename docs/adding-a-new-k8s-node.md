@@ -28,7 +28,7 @@ Desired state: automate below process so that the process of onboarding a new no
     Copy your public SSH key over to the host.
 
     ```
-    ssh-copy-id -i ~/.ssh/id_ed25519.pub ubuntu@192.168.4.69
+    ssh-copy-id -i ~/.ssh/id_ed25519.pub ubuntu@<new-worker-ip>
     ```
 
     SSH into the host and edit the following `sudoers` file. 
