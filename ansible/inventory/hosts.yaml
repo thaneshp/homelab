@@ -21,25 +21,3 @@ all:
       children:
         k8s_control_plane:
         k8s_workers:
-
-    proxy:
-      hosts:
-        pi-proxy:
-          ansible_host: 192.168.4.69
-      vars:
-        squid_http_port: 3128
-        squid_allowed_cidrs:
-          - 192.168.4.0/24
-        squid_allowed_domains:
-          - .github.com
-          - .ubuntu.com
-          - .canonical.com
-          - .k8s.io
-          - .githubusercontent.com
-          - .ghcr.io
-          - .docker.io
-          - .docker.com
-          - .fluxcd.io
-          - .quay.io # Calico images
-          - australia-southeast1-docker.pkg.dev # CoreDNS images
-          - prod-registry-k8s-io-ap-southeast-1.s3.dualstack.ap-southeast-1.amazonaws.com # CoreDNS images

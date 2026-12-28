@@ -1,5 +1,5 @@
 ---
-- name: Enforce node egress through proxy
+- name: Configure the Kubernetes node firewall
   hosts: k8s_cluster
   become: true
 
@@ -10,8 +10,6 @@
     control_plane_ip: "192.168.4.87"
     kube_apiserver_port: "6443"
     kubelet_port: "10250"
-    proxy_ip: "192.168.4.69"
-    proxy_port: "3128"
     dns_ip: "192.168.4.1"
 
   tasks:
@@ -75,13 +73,13 @@
         direction: out
         to_ip: "{{ service_cidr }}"
 
-    - name: Allow outbound traffic to proxy
+    - name: Allow direct outbound HTTP and HTTPS
       community.general.ufw:
         rule: allow
         direction: out
-        to_ip: "{{ proxy_ip }}"
-        to_port: "{{ proxy_port }}"
+        to_port: "{{ item }}"
         proto: tcp
+      loop: ["80", "443"]
 
     - name: Allow outbound DNS UDP
       community.general.ufw:
@@ -98,12 +96,6 @@
         to_ip: "{{ dns_ip }}"
         to_port: "53"
         proto: tcp
-    
-    - name: Allow outbound LAN traffic
-      community.general.ufw:
-        rule: allow
-        direction: out
-        to_ip: "{{ lan_cidr }}"
 
     - name: Allow workers to reach Kubernetes API server
       community.general.ufw:

@@ -1,0 +1,119 @@
+---
+- name: Migrate Kubernetes nodes to direct web access
+  hosts: k8s_cluster
+  become: true
+  serial: 1
+  gather_facts: false
+
+  vars:
+    retired_host: "192.168.4.69"
+    retired_port: "3128"
+    retired_url: "http://{{ retired_host }}:{{ retired_port }}"
+    retired_bypass: "localhost,127.0.0.1,::1,192.168.4.0/24,10.244.0.0/16,10.96.0.0/12,.svc,.cluster.local"
+    retired_destination: "to {{ retired_host }} port {{ retired_port }}"
+    retired_rules:
+      - "ufw allow out {{ retired_destination }} proto tcp"
+      - "ufw allow out from any {{ retired_destination }} proto tcp"
+      - "ufw allow out proto tcp {{ retired_destination }}"
+      - "ufw allow out proto tcp from any {{ retired_destination }}"
+    service_pattern: '(?i)^Environment="https?_proxy={{ retired_url | regex_escape }}"$'
+    service_bypass: '(?i)^Environment="no_proxy={{ retired_bypass | regex_escape }}"$'
+    changed_configs: "{{ proxy_cleanup.results | selectattr('changed') | map(attribute='item') | list }}"
+
+  tasks:
+    - name: Check whether UFW is installed
+      ansible.builtin.stat:
+        path: /usr/sbin/ufw
+      register: ufw_binary
+
+    - name: Read configured UFW rules
+      ansible.builtin.command: /usr/sbin/ufw show added
+      register: ufw_rules
+      changed_when: false
+      check_mode: false
+      when: ufw_binary.stat.exists
+
+    - name: Migrate only firewalls with the old outbound TCP rule
+      when: ufw_rules.stdout_lines | default([]) | intersect(retired_rules) | length > 0
+      block:
+        - name: Allow direct outbound HTTP and HTTPS
+          community.general.ufw:
+            rule: allow
+            direction: out
+            to_port: "{{ item }}"
+            proto: tcp
+          loop: ["80", "443"]
+
+        - name: Remove the retired proxy rule
+          community.general.ufw:
+            rule: allow
+            direction: out
+            to_ip: "{{ retired_host }}"
+            to_port: "{{ retired_port }}"
+            proto: tcp
+            delete: true
+
+    - name: Remove only settings pointing to the retired proxy
+      ansible.builtin.lineinfile:
+        path: "{{ item.path }}"
+        regexp: "{{ item.pattern }}"
+        state: absent
+      loop:
+        - path: /etc/environment
+          pattern: '(?i)^https?_proxy="{{ retired_url | regex_escape }}"$'
+          bypass: '(?i)^no_proxy="{{ retired_bypass | regex_escape }}"$'
+        - path: /etc/apt/apt.conf.d/95proxy
+          pattern: '^Acquire::https?::Proxy "{{ retired_url | regex_escape }}";$'
+          empty_content: ""
+        - path: /etc/systemd/system/containerd.service.d/http-proxy.conf
+          pattern: "{{ service_pattern }}"
+          bypass: "{{ service_bypass }}"
+          empty_content: "[Service]\n"
+          service: containerd
+        - path: /etc/systemd/system/kubelet.service.d/http-proxy.conf
+          pattern: "{{ service_pattern }}"
+          bypass: "{{ service_bypass }}"
+          empty_content: "[Service]\n"
+          service: kubelet
+      loop_control:
+        label: "{{ item.path }}"
+      register: proxy_cleanup
+      notify: Finish proxy removal
+
+  handlers:
+    - name: Remove matching bypass lists from affected files
+      ansible.builtin.lineinfile:
+        path: "{{ item.path }}"
+        regexp: "{{ item.bypass }}"
+        state: absent
+      loop: "{{ changed_configs | selectattr('bypass', 'defined') }}"
+      loop_control:
+        label: "{{ item.path }}"
+      listen: Finish proxy removal
+
+    - name: Check whether any custom settings remain
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop: "{{ changed_configs | selectattr('empty_content', 'defined') }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: cleaned_files
+      listen: Finish proxy removal
+
+    - name: Delete only empty files and bare service headers
+      ansible.builtin.file:
+        path: "{{ item.stat.path }}"
+        state: absent
+      loop: "{{ cleaned_files.results }}"
+      loop_control:
+        label: "{{ item.stat.path }}"
+      when: item.stat.size == 0 or item.stat.checksum == (item.item.empty_content | hash('sha1'))
+      listen: Finish proxy removal
+
+    - name: Reload systemd and restart affected services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        daemon_reload: true
+        state: restarted
+      loop: "{{ changed_configs | selectattr('service', 'defined') | map(attribute='service') }}"
+      listen: Finish proxy removal
